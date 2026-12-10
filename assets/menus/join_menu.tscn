@@ -8,24 +8,24 @@
 [ext_resource type="StyleBox" uid="uid://y5v63t6ijf5b" path="res://assets/styles/grey_bottom_line.tres" id="6_btn"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_field"]
+content_margin_left = 8.0
+content_margin_top = 6.0
+content_margin_right = 8.0
+content_margin_bottom = 6.0
 bg_color = Color(0.12, 0.12, 0.12, 1)
 border_width_bottom = 2
 border_color = Color(0.34, 0.34, 0.34, 1)
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_field_focus"]
 content_margin_left = 8.0
 content_margin_top = 6.0
 content_margin_right = 8.0
 content_margin_bottom = 6.0
-
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_field_focus"]
 bg_color = Color(0.16, 0.16, 0.16, 1)
 border_width_bottom = 2
 border_color = Color(1, 0.953, 0.3, 1)
-content_margin_left = 8.0
-content_margin_top = 6.0
-content_margin_right = 8.0
-content_margin_bottom = 6.0
 
-[node name="JoinMenu" type="Control"]
+[node name="JoinMenu" type="Control" unique_id=1347212394]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -34,7 +34,7 @@ grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_join")
 
-[node name="Dim" type="ColorRect" parent="."]
+[node name="Dim" type="ColorRect" parent="." unique_id=1840404500]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -43,7 +43,7 @@ grow_horizontal = 2
 grow_vertical = 2
 color = Color(0.025, 0.025, 0.025, 1)
 
-[node name="Panel" type="VBoxContainer" parent="."]
+[node name="Panel" type="VBoxContainer" parent="." unique_id=78469688]
 layout_mode = 0
 offset_left = 600.0
 offset_top = 280.0
@@ -52,7 +52,7 @@ offset_bottom = 720.0
 theme_override_constants/separation = 16
 alignment = 1
 
-[node name="Title" type="Label" parent="Panel"]
+[node name="Title" type="Label" parent="Panel" unique_id=290487336]
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_fonts/font = ExtResource("4_title")
@@ -60,7 +60,7 @@ theme_override_font_sizes/font_size = 36
 text = "JOIN GAME"
 horizontal_alignment = 1
 
-[node name="IPLabel" type="Label" parent="Panel"]
+[node name="IPLabel" type="Label" parent="Panel" unique_id=1626704223]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.85, 0.85, 0.85, 1)
 theme_override_fonts/font = ExtResource("5_body")
@@ -68,17 +68,17 @@ theme_override_font_sizes/font_size = 18
 text = "Host IP (Radmin VPN)"
 horizontal_alignment = 1
 
-[node name="IPInput" type="LineEdit" parent="Panel"]
+[node name="IPInput" type="LineEdit" parent="Panel" unique_id=1319148389]
 layout_mode = 2
 theme_override_fonts/font = ExtResource("5_body")
 theme_override_font_sizes/font_size = 20
 theme_override_styles/normal = SubResource("StyleBoxFlat_field")
-theme_override_styles/focus = SubResource("StyleBoxFlat_field_focus")
 theme_override_styles/read_only = SubResource("StyleBoxFlat_field")
+theme_override_styles/focus = SubResource("StyleBoxFlat_field_focus")
 placeholder_text = "26.x.x.x"
 alignment = 1
 
-[node name="PortLabel" type="Label" parent="Panel"]
+[node name="PortLabel" type="Label" parent="Panel" unique_id=1804797542]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.85, 0.85, 0.85, 1)
 theme_override_fonts/font = ExtResource("5_body")
@@ -86,16 +86,14 @@ theme_override_font_sizes/font_size = 18
 text = "Port"
 horizontal_alignment = 1
 
-[node name="PortSpin" type="SpinBox" parent="Panel"]
+[node name="PortSpin" type="SpinBox" parent="Panel" unique_id=707098049]
 layout_mode = 2
-theme_override_fonts/font = ExtResource("5_body")
-theme_override_font_sizes/font_size = 20
 min_value = 1024.0
 max_value = 65535.0
 value = 7777.0
 alignment = 1
 
-[node name="StatusLabel" type="Label" parent="Panel"]
+[node name="StatusLabel" type="Label" parent="Panel" unique_id=659614324]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.75, 0.85, 1, 1)
 theme_override_fonts/font = ExtResource("5_body")
@@ -104,7 +102,7 @@ text = "Enter the host's Radmin IP"
 horizontal_alignment = 1
 autowrap_mode = 2
 
-[node name="JoinButton" type="Button" parent="Panel"]
+[node name="JoinButton" type="Button" parent="Panel" unique_id=1719333751]
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_colors/font_hover_color = Color(1, 0.953, 0.3, 1)
@@ -112,27 +110,27 @@ theme_override_colors/font_disabled_color = Color(0.45, 0.45, 0.45, 1)
 theme_override_fonts/font = ExtResource("4_title")
 theme_override_font_sizes/font_size = 28
 theme_override_styles/normal = ExtResource("6_btn")
-theme_override_styles/hover = ExtResource("6_btn")
 theme_override_styles/pressed = ExtResource("6_btn")
+theme_override_styles/hover = ExtResource("6_btn")
 theme_override_styles/disabled = ExtResource("6_btn")
 text = "JOIN"
 
-[node name="BackButton" type="Button" parent="Panel"]
+[node name="BackButton" type="Button" parent="Panel" unique_id=157317356]
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_colors/font_hover_color = Color(1, 0.953, 0.3, 1)
 theme_override_fonts/font = ExtResource("4_title")
 theme_override_font_sizes/font_size = 24
 theme_override_styles/normal = ExtResource("6_btn")
-theme_override_styles/hover = ExtResource("6_btn")
 theme_override_styles/pressed = ExtResource("6_btn")
+theme_override_styles/hover = ExtResource("6_btn")
 text = "BACK"
 
-[node name="Click" type="AudioStreamPlayer" parent="."]
+[node name="Click" type="AudioStreamPlayer" parent="." unique_id=389527384]
 stream = ExtResource("2_click")
 bus = &"UI"
 
-[node name="Hover" type="AudioStreamPlayer" parent="."]
+[node name="Hover" type="AudioStreamPlayer" parent="." unique_id=2236571]
 stream = ExtResource("3_hover")
 bus = &"UI"
 

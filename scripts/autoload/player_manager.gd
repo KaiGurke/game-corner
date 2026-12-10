@@ -8,6 +8,10 @@ const PLAYER_SCENE := preload("res://controllers/base_controller.tscn")
 var _spawned_players: Dictionary = {}
 var _map_ready: bool = false
 var _pending_spawn_ids: Array = []
+## peer_id -> PackedByteArray (hurt WAV bytes)
+var _hurt_stream_bytes: Dictionary = {}
+## peer_id -> AudioStream
+var _hurt_streams: Dictionary = {}
 
 
 func _ready() -> void:
@@ -130,6 +134,16 @@ func despawn_all_players() -> void:
 func force_local_snapshot_broadcast() -> void:
 	_broadcast_local_snapshot()
 	force_local_pose_broadcast()
+	# Hurt clips for late joiners (snapshot already pushes these; keep as safety net)
+	if multiplayer.multiplayer_peer == null:
+		return
+	var my_id: int = multiplayer.get_unique_id()
+	var hs = get_node_or_null("/root/HurtSound")
+	if hs and hs.has_method("get_stream_bytes"):
+		var hb: PackedByteArray = hs.get_stream_bytes()
+		if not hb.is_empty():
+			broadcast_hurt_sound_data(my_id, hb)
+	request_hurt_sound_sync()
 
 
 func force_local_pose_broadcast() -> void:
@@ -171,24 +185,47 @@ func _broadcast_local_snapshot() -> void:
 		dead = bool(p.is_dead)
 	broadcast_player_health(my_id, hp, dead)
 	force_local_pose_broadcast()
+	# Hurt clips for late joiners
+	var hs = get_node_or_null("/root/HurtSound")
+	if hs and hs.has_method("get_stream_bytes"):
+		var hb: PackedByteArray = hs.get_stream_bytes()
+		if not hb.is_empty():
+			broadcast_hurt_sound_data(my_id, hb)
+	request_hurt_sound_sync()
 
 
 # ---------------------------------------------------------------------------
 # Broadcasts + RPCs
 # ---------------------------------------------------------------------------
-func broadcast_player_pose(peer_id: int, pos: Vector3, head_yaw: float, cam_pitch: float, crouch: float = 0.0) -> void:
+func broadcast_player_pose(
+	peer_id: int,
+	pos: Vector3,
+	head_yaw: float,
+	cam_pitch: float,
+	crouch: float = 0.0,
+	anim_state: int = -1,
+	anim_speed: float = 1.0
+) -> void:
 	if not _can_broadcast():
 		return
-	rpc("_rpc_player_pose", peer_id, pos, head_yaw, cam_pitch, crouch)
+	rpc("_rpc_player_pose", peer_id, pos, head_yaw, cam_pitch, crouch, anim_state, anim_speed)
 
 
 @rpc("any_peer", "unreliable_ordered")
-func _rpc_player_pose(peer_id: int, pos: Vector3, head_yaw: float, cam_pitch: float, crouch: float = 0.0) -> void:
+func _rpc_player_pose(
+	peer_id: int,
+	pos: Vector3,
+	head_yaw: float,
+	cam_pitch: float,
+	crouch: float = 0.0,
+	anim_state: int = -1,
+	anim_speed: float = 1.0
+) -> void:
 	if not _rpc_sender_ok(peer_id):
 		return
 	var player = get_player_node(peer_id)
 	if player and player.has_method("apply_network_pose"):
-		player.apply_network_pose(pos, head_yaw, cam_pitch, crouch)
+		player.apply_network_pose(pos, head_yaw, cam_pitch, crouch, anim_state, anim_speed)
 
 
 func broadcast_player_model(peer_id: int, model_id: String) -> void:
@@ -216,11 +253,12 @@ func broadcast_player_anim(peer_id: int, state_id: int, speed_scale: float = 1.0
 func _rpc_player_anim(peer_id: int, state_id: int, speed_scale: float = 1.0) -> void:
 	if not _rpc_sender_ok(peer_id):
 		return
-	# Authority already plays locally
 	if peer_id == multiplayer.get_unique_id():
 		return
 	var player = get_player_node(peer_id)
-	if player and player.has_method("apply_network_anim"):
+	if player == null:
+		return
+	if player.has_method("apply_network_anim"):
 		player.apply_network_anim(state_id, speed_scale)
 
 
@@ -273,6 +311,98 @@ func broadcast_step_sound(peer_id: int, kind: String, intensity: float = 0.0) ->
 	if not _can_broadcast():
 		return
 	rpc("_rpc_step_sound", peer_id, kind, intensity)
+
+
+func broadcast_hurt_sound(peer_id: int) -> void:
+	if not _can_broadcast():
+		return
+	rpc("_rpc_hurt_sound", peer_id)
+
+
+@rpc("any_peer", "unreliable")
+func _rpc_hurt_sound(peer_id: int) -> void:
+	if not _rpc_sender_ok(peer_id):
+		return
+	if peer_id == multiplayer.get_unique_id():
+		return
+	var player = get_player_node(peer_id)
+	if player and player.has_method("play_network_hurt_sound"):
+		player.play_network_hurt_sound(peer_id)
+
+
+func cache_hurt_stream(peer_id: int, bytes: PackedByteArray) -> void:
+	if bytes.is_empty() or bytes.size() > 250000:
+		return
+	_hurt_stream_bytes[peer_id] = bytes
+	var stream: AudioStream = null
+	var hs = get_node_or_null("/root/HurtSound")
+	if hs and hs.has_method("decode_wav_bytes"):
+		stream = hs.decode_wav_bytes(bytes)
+	if stream:
+		_hurt_streams[peer_id] = stream
+	# Push onto player nodes for spatial playback
+	for node in get_tree().get_nodes_in_group("player"):
+		if node and node.has_method("apply_remote_hurt_stream"):
+			node.apply_remote_hurt_stream(peer_id, bytes)
+
+
+func get_hurt_stream(peer_id: int) -> AudioStream:
+	if _hurt_streams.has(peer_id):
+		return _hurt_streams[peer_id] as AudioStream
+	return null
+
+
+func broadcast_hurt_sound_data(peer_id: int, bytes: PackedByteArray) -> void:
+	if bytes.is_empty() or bytes.size() > 250000:
+		return
+	# Always cache locally first (sender + receivers path)
+	cache_hurt_stream(peer_id, bytes)
+	if not _can_broadcast():
+		return
+	rpc("_rpc_hurt_sound_data", peer_id, bytes)
+
+
+@rpc("any_peer", "reliable")
+func _rpc_hurt_sound_data(peer_id: int, bytes: PackedByteArray) -> void:
+	if not _rpc_sender_ok(peer_id):
+		return
+	cache_hurt_stream(peer_id, bytes)
+
+
+func sync_hurt_sounds_to_peer(target_peer: int) -> void:
+	## Send all known hurt clips to a late joiner.
+	if not _can_broadcast():
+		return
+	for pid in _hurt_stream_bytes.keys():
+		var bytes: PackedByteArray = _hurt_stream_bytes[pid]
+		if bytes.is_empty():
+			continue
+		rpc_id(target_peer, "_rpc_hurt_sound_data", int(pid), bytes)
+
+
+func request_hurt_sound_sync() -> void:
+	## Ask others to send their current hurt clips (after we join).
+	if not _can_broadcast():
+		return
+	rpc("_rpc_request_hurt_sound_sync")
+
+
+@rpc("any_peer", "reliable")
+func _rpc_request_hurt_sound_sync() -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if sender <= 0:
+		return
+	# Reply with our local clip if any
+	var my_id := multiplayer.get_unique_id()
+	if _hurt_stream_bytes.has(my_id):
+		rpc_id(sender, "_rpc_hurt_sound_data", my_id, _hurt_stream_bytes[my_id])
+	else:
+		var hs = get_node_or_null("/root/HurtSound")
+		if hs and hs.has_method("get_stream_bytes"):
+			var bytes: PackedByteArray = hs.get_stream_bytes()
+			if not bytes.is_empty():
+				cache_hurt_stream(my_id, bytes)
+				rpc_id(sender, "_rpc_hurt_sound_data", my_id, bytes)
 
 
 func broadcast_footstep(peer_id: int) -> void:

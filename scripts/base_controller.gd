@@ -17,8 +17,15 @@ extends CharacterBody3D
 @export var SENSITIVITY: float = 1.0
 ## When true, mouse Y look is inverted.
 var invert_mouse_y: bool = false
+## Multiplies sensitivity while scoped/ADS (Valorant-style).
+var scoped_multiplier: float = 1.0
+## Prefer raw mouse deltas (disables input accumulation).
+var raw_input: bool = true
+## Valorant yaw: degrees of turn per mouse count at sens 1.0.
+const VALORANT_YAW_DEG := 0.07
+## Legacy factor kept for reference; look uses VALORANT_YAW_DEG now.
 var SENS_FACTOR: int = 200
-@export var FOV: int = 103
+@export var FOV: float = 70.53  ## Valorant vertical FOV (~103° horizontal on 16:9)
 
 @export var AUTO_BHOP: bool = false
 @export var BHOP_SPEED_CLAMP: bool = false
@@ -68,6 +75,8 @@ var _death_countdown: Label = null
 @export var MIN_MOVE_SPEED: float = 0.5
 ## Silent period after you start walking before the first footstep (Valorant-style)
 @export var WALK_STEP_DELAY: float = 0.22
+## Mute walk footsteps while land SFX plays
+@export var LAND_FOOTSTEP_MUTE: float = 0.28
 @export var JUMP_SOUND_VOLUME_DB: float = 4.0
 @export var LAND_MIN_VOLUME_DB: float = -2.0
 @export var LAND_MAX_VOLUME_DB: float = 8.0
@@ -91,6 +100,7 @@ var crouch_blend: float = 0.0
 
 var _was_on_floor: bool = true
 var _step_timer: float = 0.0
+var _footstep_mute_until_ms: int = 0
 var _walk_move_time: float = 0.0
 var _jumped_while_crouched: bool = false
 
@@ -122,6 +132,10 @@ const NET_ANIM_RATE := 0.12
 @export var footstep_streams: Array[AudioStream] = []
 @export var land_streams: Array[AudioStream] = []
 const STEP_POLYPHONY: int = 3
+## Spatial hurt clip (ResonancePlayer preferred).
+var hurt_audio_player: Node = null
+## Remote peers' hurt clips keyed by peer id (this client cache).
+var _remote_hurt_streams: Dictionary = {}
 ## Ground ray: no hit / buried = mute step sounds
 @export var FOOTSTEP_GROUND_RAY: float = 0.55
 
@@ -195,13 +209,26 @@ func _send_network_pose() -> void:
 	# PlayerManager owns pose RPCs (avoids MultiplayerSynchronizer path-cache errors).
 	if PlayerManager:
 		var head_yaw := head.rotation.y if head else 0.0
-		# Send look pitch without local camera punch so remotes don't see bounce
+		var anim_id := get_anim_state_id()
+		var anim_spd := 1.0
+		if _anim_controller and _character_model:
+			# Approximate speed scale from horizontal velocity for walk/run
+			var h := Vector3(velocity.x, 0.0, velocity.z).length()
+			if h > 0.4:
+				anim_spd = clampf(h / maxf(MAX_SPEED, 0.01), 0.7, 1.5)
 		PlayerManager.broadcast_player_pose(
-			multiplayer.get_unique_id(), global_position, head_yaw, _look_pitch, crouch_blend
+			multiplayer.get_unique_id(), global_position, head_yaw, _look_pitch, crouch_blend, anim_id, anim_spd
 		)
 
 
-func apply_network_pose(pos: Vector3, head_yaw: float, cam_pitch: float, crouch: float = 0.0) -> void:
+func apply_network_pose(
+	pos: Vector3,
+	head_yaw: float,
+	cam_pitch: float,
+	crouch: float = 0.0,
+	anim_state: int = -1,
+	anim_speed: float = 1.0
+) -> void:
 	# First packet after spawn: snap so remote players don't lerp from the wrong spawn slot
 	if not _has_net_target:
 		global_position = pos
@@ -217,6 +244,9 @@ func apply_network_pose(pos: Vector3, head_yaw: float, cam_pitch: float, crouch:
 	_net_target_cam_pitch = cam_pitch
 	_net_target_crouch = crouch
 	_has_net_target = true
+	# Anim rides along with pose (unreliable but frequent) so remotes don't stay T-pose
+	if anim_state >= 0:
+		apply_network_anim(anim_state, anim_speed)
 
 
 func _apply_network_pose(delta: float) -> void:
@@ -259,12 +289,16 @@ func _ready() -> void:
 	_set_height(STAND_HEIGHT)
 
 	_setup_step_audio_pools()
+	_setup_hurt_audio()
 
 	# Per-client mouse prefs from saved settings
 	var cfg := ConfigFile.new()
 	if cfg.load("user://settings.cfg") == OK:
 		SENSITIVITY = float(cfg.get_value("mouse", "sensitivity", SENSITIVITY))
 		invert_mouse_y = bool(cfg.get_value("mouse", "invert", false))
+		scoped_multiplier = float(cfg.get_value("mouse", "scoped_multiplier", scoped_multiplier))
+		raw_input = bool(cfg.get_value("mouse", "raw_input", raw_input))
+		Input.use_accumulated_input = not raw_input
 
 	# HUD health label + death overlay
 	var hud := get_node_or_null("Base Hud")
@@ -341,10 +375,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		head.rotate_y(-event.relative.x * SENSITIVITY / SENS_FACTOR)
+		# Valorant-matching: degrees = relative * sens * 0.07  (eDPI = DPI * sens)
+		var sens := SENSITIVITY
+		# Scoped multiplier reserved for ADS/scope state when weapons expose it.
+		var scale := deg_to_rad(VALORANT_YAW_DEG) * sens
+		head.rotate_y(-event.relative.x * scale)
 		var y_sign := 1.0 if invert_mouse_y else -1.0
 		_look_pitch = clamp(
-			_look_pitch + y_sign * event.relative.y * SENSITIVITY / SENS_FACTOR,
+			_look_pitch + y_sign * event.relative.y * scale,
 			deg_to_rad(-89.0),
 			deg_to_rad(89.0)
 		)
@@ -371,8 +409,11 @@ func _physics_process(delta: float) -> void:
 		# Don't broadcast standing pose while ragdolling — remotes keep their sim
 		return
 
-	# UI focus (chat / console / escape): still apply gravity, just freeze controls
+	# UI focus (chat / console / escape): still apply gravity, just freeze controls.
+	# Never read crouch/move from Input here — other peers must not affect us.
 	if _ui_blocks_gameplay():
+		wish_crouch = false
+		wish_sneak = false
 		if not Commands.noclip_enabled:
 			if not is_on_floor():
 				if not _airborne:
@@ -391,6 +432,7 @@ func _physics_process(delta: float) -> void:
 		if _net_sync_timer >= NET_SYNC_RATE:
 			_net_sync_timer = 0.0
 			_send_network_pose()
+		_update_character_anim(delta)
 		return
 
 	# Broadcast pose to other peers
@@ -399,6 +441,7 @@ func _physics_process(delta: float) -> void:
 		_net_sync_timer = 0.0
 		_send_network_pose()
 
+	# Input is local-only — never apply shared/action state on remotes (already gated above).
 	wish_crouch = Input.is_action_pressed("crouch")
 	wish_sneak  = Input.is_action_pressed("sneak")
 
@@ -575,11 +618,18 @@ func apply_network_model(id: String) -> void:
 
 
 func apply_network_anim(state_id: int, speed_scale: float = 1.0) -> void:
-	# Remotes only — authority drives anim from local locomotion.
-	if is_multiplayer_authority() and multiplayer.multiplayer_peer != null:
+	# Never drive network anim on the locally controlled body.
+	if is_local_player:
 		return
-	if _anim_controller:
-		_anim_controller.apply_network_state(state_id, speed_scale)
+	if _anim_controller == null:
+		if _character_model:
+			_anim_controller = CharacterAnimController.new()
+			_anim_controller.setup(_character_model)
+	if _anim_controller == null:
+		return
+	if _character_model and _character_model.has_method("ensure_animation_player_active"):
+		_character_model.ensure_animation_player_active()
+	_anim_controller.apply_network_state(state_id, speed_scale)
 
 
 func get_anim_state_id() -> int:
@@ -606,7 +656,7 @@ func _update_character_anim(delta: float) -> void:
 		return
 	_net_anim_timer += delta
 	var state_changed := _anim_controller.state != _net_anim_state
-	if not state_changed and _net_anim_timer < 1.0:
+	if not state_changed and _net_anim_timer < 0.5:
 		return
 	if state_changed and _net_anim_timer < NET_ANIM_RATE:
 		return
@@ -636,6 +686,7 @@ func toggle_third_person() -> void:
 	third_person = not third_person
 	_update_model_visibility()
 	_apply_camera_rotation()
+	_update_crosshair_visibility()
 
 
 func set_third_person(enabled: bool) -> void:
@@ -644,6 +695,7 @@ func set_third_person(enabled: bool) -> void:
 	third_person = enabled
 	_update_model_visibility()
 	_apply_camera_rotation()
+	_update_crosshair_visibility()
 
 
 # ============================================================
@@ -841,7 +893,12 @@ func _process_landing(was_airborne: bool, vy_before_slide: float) -> void:
 		_play_step_sound("land", intensity)
 		_add_camera_bob(-lerpf(LAND_CAM_BOB_MIN, LAND_CAM_BOB_MAX, intensity))
 		_jumped_while_crouched = false
+		# Don't let a walk footstep fire on/after the land SFX.
 		_step_timer = STEP_INTERVAL
+		_walk_move_time = 0.0
+		_footstep_mute_until_ms = Time.get_ticks_msec() + int(LAND_FOOTSTEP_MUTE * 1000.0)
+		if footstep_player and footstep_player.has_method("stop"):
+			footstep_player.stop()
 		_max_fall_speed = 0.0
 		_airborne = false
 	elif on_floor:
@@ -871,6 +928,8 @@ func take_damage(amount: int, _attacker_id: int = -1, _reason: String = "") -> v
 	HEALTH = maxi(HEALTH - remaining, 0)
 	_update_health_hud()
 	_sync_health()
+	# Hurt sound (local + network)
+	_play_hurt_sound()
 	if HEALTH <= 0:
 		_die(_attacker_id, _reason)
 
@@ -1010,6 +1069,13 @@ func _start_death_visuals(attacker_id: int = -1, _reason: String = "") -> void:
 	# Remotes need the same kick — health-only path used zero impulse and looked wrong.
 	if multiplayer.multiplayer_peer != null and is_multiplayer_authority() and PlayerManager:
 		PlayerManager.broadcast_player_death_visual(multiplayer.get_unique_id(), impulse)
+		# Second reliable send shortly after to reduce desync if first arrives before spawn/model ready
+		var pid := multiplayer.get_unique_id()
+		var imp2 := impulse
+		get_tree().create_timer(0.12).timeout.connect(func() -> void:
+			if PlayerManager and is_dead:
+				PlayerManager.broadcast_player_death_visual(pid, imp2)
+		, CONNECT_ONE_SHOT)
 	# Soft-disable character capsule so it doesn't stand through the ragdoll
 	if collision_shape:
 		_saved_collision_layer = collision_layer
@@ -1165,6 +1231,8 @@ func _process(delta: float) -> void:
 	# Body faces look yaw — freeze while ragdolling so bones aren't overwritten
 	if not is_dead:
 		_sync_model_yaw()
+		if _character_model and _character_model.has_method("apply_look_pitch"):
+			_character_model.apply_look_pitch(_look_pitch)
 	if not is_local_player:
 		return
 	var k := 1.0 - exp(-CAM_BOB_RECOVERY * delta)
@@ -1238,14 +1306,20 @@ func _apply_minecraft_third_person_camera() -> void:
 	offset = offset.rotated(Vector3.UP, yaw)
 	offset.y += TP_HEIGHT * 0.25
 	var target_pos := pivot + offset
-	# Soft collision: pull in if something is between pivot and camera
-	var space := get_world_3d().direct_space_state
-	if space:
-		var q := PhysicsRayQueryParameters3D.create(pivot, target_pos)
-		q.exclude = [self]
-		var hit := space.intersect_ray(q)
-		if hit:
-			target_pos = hit.position + hit.normal * 0.15
+	# Soft collision: pull in if something is between pivot and camera.
+	# Noclip must pass through walls or the camera spasms against surfaces.
+	var noclip_on := false
+	if Commands and "noclip_enabled" in Commands:
+		noclip_on = bool(Commands.noclip_enabled)
+	if not noclip_on:
+		var space := get_world_3d().direct_space_state
+		if space:
+			var q := PhysicsRayQueryParameters3D.create(pivot, target_pos)
+			q.exclude = [self]
+			q.collision_mask = 1  # world only
+			var hit := space.intersect_ray(q)
+			if hit:
+				target_pos = hit.position + hit.normal * 0.15
 	camera.global_position = target_pos
 	camera.look_at(pivot, Vector3.UP)
 
@@ -1340,6 +1414,9 @@ func _play_step_sound(kind: String, intensity: float = 0.0) -> void:
 	# Ground gate for walk/jump; land always tries (just hit floor)
 	if kind != "land" and not _has_ground_underfoot():
 		return
+	# Suppress walk (and jump) footsteps while land SFX is playing out
+	if kind != "land" and Time.get_ticks_msec() < _footstep_mute_until_ms:
+		return
 	_play_step_sound_local(kind, intensity)
 	if multiplayer.multiplayer_peer != null and is_multiplayer_authority() and PlayerManager:
 		PlayerManager.broadcast_step_sound(multiplayer.get_unique_id(), kind, intensity)
@@ -1351,6 +1428,12 @@ func play_network_footstep() -> void:
 
 
 func play_network_step_sound(kind: String, intensity: float = 0.0) -> void:
+	if kind == "land":
+		_footstep_mute_until_ms = Time.get_ticks_msec() + int(LAND_FOOTSTEP_MUTE * 1000.0)
+		if footstep_player and footstep_player.has_method("stop"):
+			footstep_player.stop()
+	elif Time.get_ticks_msec() < _footstep_mute_until_ms:
+		return
 	_play_step_sound_local(kind, intensity)
 
 
@@ -1397,6 +1480,141 @@ func _play_footstep() -> void:
 	_play_step_sound("walk", 0.35)
 
 
+func _setup_hurt_audio() -> void:
+	## Use ResonancePlayer "HurtSound" so Steam/Resonance spatial + reverb apply.
+	## Dynamic clips must go through set_stream / play (not a plain stream assign alone).
+	hurt_audio_player = get_node_or_null("HurtSound")
+	if hurt_audio_player == null:
+		hurt_audio_player = get_node_or_null("HurtAudio")
+	# If a non-Resonance node was created earlier, replace it with ResonancePlayer.
+	if hurt_audio_player != null and not _is_resonance_player(hurt_audio_player):
+		hurt_audio_player.queue_free()
+		hurt_audio_player = null
+	if hurt_audio_player == null:
+		if ClassDB.class_exists("ResonancePlayer"):
+			hurt_audio_player = ClassDB.instantiate("ResonancePlayer")
+		else:
+			hurt_audio_player = AudioStreamPlayer3D.new()
+		hurt_audio_player.name = "HurtSound"
+		add_child(hurt_audio_player)
+		if hurt_audio_player is Node3D:
+			(hurt_audio_player as Node3D).position = Vector3(0.0, 1.0, 0.0)
+		# Attach a player_config so Resonance wraps the stream (same resource type as LandAudio).
+		var land := get_node_or_null("LandAudio")
+		if land != null and "player_config" in land and land.player_config != null:
+			hurt_audio_player.set("player_config", land.player_config.duplicate(true) if land.player_config.has_method("duplicate") else land.player_config)
+		if "max_polyphony" in hurt_audio_player:
+			hurt_audio_player.max_polyphony = 2
+	# Attach to Head (eye height). Do NOT parent to Camera3D — third-person reparents
+	# the camera and that was crashing ResonancePlayer on play.
+	var head_n := get_node_or_null("Head") as Node3D
+	if head_n and hurt_audio_player is Node3D:
+		if hurt_audio_player.get_parent() != head_n:
+			if hurt_audio_player.get_parent() != null:
+				hurt_audio_player.reparent(head_n, false)
+			else:
+				head_n.add_child(hurt_audio_player)
+		(hurt_audio_player as Node3D).position = Vector3.ZERO
+		(hurt_audio_player as Node3D).rotation = Vector3.ZERO
+	if "attenuation_model" in hurt_audio_player:
+		hurt_audio_player.attenuation_model = 3
+	var hs = get_node_or_null("/root/HurtSound")
+	if hs:
+		if hs.stream:
+			_assign_hurt_stream(hs.stream)
+		if not hs.stream_changed.is_connected(_on_hurt_stream_changed):
+			hs.stream_changed.connect(_on_hurt_stream_changed)
+
+
+func _is_resonance_player(n: Node) -> bool:
+	return n != null and (n.get_class() == "ResonancePlayer" or n.is_class("ResonancePlayer"))
+
+
+func _assign_hurt_stream(s: AudioStream) -> void:
+	if hurt_audio_player == null or s == null:
+		return
+	# ResonancePlayer: set_stream() registers the user stream with the internal wrapper.
+	if hurt_audio_player.has_method("set_stream"):
+		hurt_audio_player.call("set_stream", s)
+	else:
+		hurt_audio_player.stream = s
+
+
+func _on_hurt_stream_changed(s: AudioStream) -> void:
+	_assign_hurt_stream(s)
+	_sync_hurt_sound_to_peers()
+
+
+func _play_hurt_sound() -> void:
+	_play_hurt_sound_local()
+	if multiplayer.multiplayer_peer != null and is_multiplayer_authority() and PlayerManager:
+		PlayerManager.broadcast_hurt_sound(multiplayer.get_unique_id())
+
+
+func _play_hurt_sound_local(from_peer: int = -1) -> void:
+	if hurt_audio_player == null or not is_instance_valid(hurt_audio_player):
+		_setup_hurt_audio()
+	if hurt_audio_player == null or not is_instance_valid(hurt_audio_player):
+		return
+	# Must be in the tree (third-person camera moves must not leave us orphaned).
+	if not hurt_audio_player.is_inside_tree():
+		var head_n2 := get_node_or_null("Head") as Node3D
+		if head_n2:
+			head_n2.add_child(hurt_audio_player)
+			(hurt_audio_player as Node3D).position = Vector3.ZERO
+		else:
+			add_child(hurt_audio_player)
+	var s: AudioStream = null
+	var hs = get_node_or_null("/root/HurtSound")
+	var my_id: int = multiplayer.get_unique_id() if multiplayer.multiplayer_peer != null else -1
+	if from_peer < 0 or from_peer == my_id:
+		if hs and hs.stream:
+			s = hs.stream
+	else:
+		# Prefer PlayerManager cache (always latest), then local node cache
+		if PlayerManager and PlayerManager.has_method("get_hurt_stream"):
+			s = PlayerManager.get_hurt_stream(from_peer)
+		if s == null:
+			s = _remote_hurt_streams.get(from_peer, null) as AudioStream
+	if s == null:
+		return
+	_assign_hurt_stream(s)
+	if "volume_db" in hurt_audio_player:
+		hurt_audio_player.volume_db = 0.0
+	if hurt_audio_player.has_method("play_animation_audio_clip"):
+		hurt_audio_player.call("play_animation_audio_clip", s, 0.0)
+	elif hurt_audio_player.has_method("play_stream"):
+		hurt_audio_player.call("play_stream", 0.0)
+	elif hurt_audio_player.has_method("play"):
+		hurt_audio_player.call("play", 0.0)
+
+
+func play_network_hurt_sound(from_peer: int) -> void:
+	_play_hurt_sound_local(from_peer)
+
+
+func apply_remote_hurt_stream(from_peer: int, bytes: PackedByteArray) -> void:
+	if bytes.is_empty():
+		return
+	var hs = get_node_or_null("/root/HurtSound")
+	if hs and hs.has_method("decode_wav_bytes"):
+		var decoded: AudioStream = hs.decode_wav_bytes(bytes)
+		if decoded:
+			_remote_hurt_streams[from_peer] = decoded
+
+
+func _sync_hurt_sound_to_peers() -> void:
+	var hs = get_node_or_null("/root/HurtSound")
+	if hs == null:
+		return
+	var bytes: PackedByteArray = hs.get_stream_bytes()
+	if bytes.is_empty():
+		return
+	if PlayerManager and PlayerManager.has_method("broadcast_hurt_sound_data"):
+		var pid := multiplayer.get_unique_id() if multiplayer.multiplayer_peer != null else 1
+		PlayerManager.broadcast_hurt_sound_data(pid, bytes)
+
+
 # ============================================================
 #  WEAPON INVENTORY (slots only — viewmodels later)
 # ============================================================
@@ -1418,15 +1636,11 @@ func _ensure_crosshair() -> void:
 		return
 	var existing := parent.get_node_or_null("CrosshairView")
 	if existing:
-		existing.visible = true
 		if CrosshairManager and existing.has_method("set_profile"):
 			existing.set_profile(CrosshairManager.profile)
+		_update_crosshair_visibility()
 		return
-	var view_script: Script = load("res://scripts/ui/crosshair_view.gd") as Script
-	if view_script == null:
-		return
-	var view := Control.new()
-	view.set_script(view_script)
+	var view := CrosshairView.new()
 	view.name = "CrosshairView"
 	view.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1436,6 +1650,24 @@ func _ensure_crosshair() -> void:
 	parent.move_child(view, 0)
 	if CrosshairManager:
 		view.set_profile(CrosshairManager.profile)
+	_update_crosshair_visibility()
+
+
+func _update_crosshair_visibility() -> void:
+	if not is_local_player:
+		return
+	var hud := get_node_or_null("Base Hud")
+	var parent: Node = hud.get_node_or_null("Control") if hud else null
+	if parent == null:
+		return
+	var view := parent.get_node_or_null("CrosshairView") as Control
+	if view == null:
+		return
+	# First person + crosshair master toggle.
+	var master_on := true
+	if CrosshairManager:
+		master_on = CrosshairManager.enabled
+	view.visible = master_on and not third_person
 
 
 func _ensure_weapon_hud() -> void:

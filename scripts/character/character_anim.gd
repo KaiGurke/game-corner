@@ -74,4 +74,12 @@ func update_from_locomotion(
 
 
 func apply_network_state(state_id: int, speed_scale: float = 1.0) -> void:
-	set_state(state_id, speed_scale)
+	## Remotes: force-play so a stopped AnimationPlayer cannot stick on T-pose.
+	state = state_id
+	if _model == null:
+		return
+	var anim: String = STATE_NAMES.get(state_id, "idle")
+	if _model.has_method("force_play_animation"):
+		_model.force_play_animation(anim, 0.15, speed_scale)
+	else:
+		_model.play_animation(anim, 0.15, speed_scale)

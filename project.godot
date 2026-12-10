@@ -19,12 +19,17 @@ boot_splash/stretch_mode=0
 boot_splash/image="uid://bqvpem5qp40nf"
 config/icon="res://icon.svg"
 
+[audio]
+
+driver/enable_input=true
+
 [autoload]
 
 ResonanceLogger="*uid://bq7nrlog0001"
 LimboConsole="*uid://dyxornv8vwibg"
 Commands="*uid://p1kw4soro1lm"
 MapLoader="*uid://ctv0s6ghv3jb0"
+FontManager="*res://scripts/autoload/font_manager.gd"
 NetworkManager="*res://scripts/autoload/network_manager.gd"
 PlayerManager="*res://scripts/autoload/player_manager.gd"
 GameManager="*res://scripts/game_manager.gd"
@@ -32,6 +37,8 @@ ChatManager="*res://scripts/autoload/chat_manager.gd"
 Scoreboard="*res://scripts/autoload/scoreboard.gd"
 KillFeed="*res://scripts/autoload/kill_feed.gd"
 CrosshairManager="*res://scripts/autoload/crosshair_manager.gd"
+EnemyHighlight="*res://scripts/player/enemy_highlight.gd"
+HurtSound="*res://scripts/player/hurt_sound.gd"
 
 [display]
 
@@ -178,4 +185,6 @@ common/physics_interpolation=true
 
 [rendering]
 
+rendering_device/d3d12/max_resource_descriptors=16384
+rendering_device/d3d12/max_sampler_descriptors=2048
 rendering_device/driver.windows="d3d12"

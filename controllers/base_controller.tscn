@@ -28,6 +28,11 @@ script = ExtResource("2_xyosa")
 source_radius = 0.0
 metadata/_custom_type_script = "uid://5yonvraqmtar"
 
+[sub_resource type="Resource" id="Resource_ph6c3"]
+script = ExtResource("2_xyosa")
+occlusion_radius = 1.0
+metadata/_custom_type_script = "uid://5yonvraqmtar"
+
 [node name="Base Controller" type="CharacterBody3D" unique_id=41033590]
 script = ExtResource("1_8vgi2")
 
@@ -45,7 +50,7 @@ script = ExtResource("3_model")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5020057, 0)
 
 [node name="Camera3D" type="Camera3D" parent="Head" unique_id=1918261129]
-fov = 103.0
+fov = 70.5
 
 [node name="ResonanceListener" type="ResonanceListener" parent="Head/Camera3D" unique_id=2122727755]
 process_priority = 101
@@ -75,6 +80,14 @@ process_priority = 90
 process_physics_priority = 90
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.08, 0)
 stream = ExtResource("2_44gum")
+attenuation_model = 3
+max_polyphony = 3
+
+[node name="HurtAudio" type="ResonancePlayer" parent="." unique_id=410295897]
+player_config = SubResource("Resource_ph6c3")
+process_priority = 90
+process_physics_priority = 90
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.3491339, 0)
 attenuation_model = 3
 max_polyphony = 3
 

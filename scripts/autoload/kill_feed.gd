@@ -24,13 +24,18 @@ func _ready() -> void:
 	_build_ui()
 
 
-func _load_font(path: String):
-	var path_lower := path.to_lower()
-	var font_file := FontFile.new()
-	if path_lower.ends_with(".ttf") or path_lower.ends_with(".otf"):
-		font_file.load_dynamic_font(path)
-		return font_file
-	push_error("Invalid font file format: %s" % path)
+func _load_font(path: String) -> Font:
+	## Do not call get_node here — member init runs before this node is in the tree.
+	if ResourceLoader.exists(path):
+		var res = ResourceLoader.load(path)
+		if res is Font:
+			return res as Font
+	var lower := path.to_lower()
+	if lower.ends_with(".ttf") or lower.ends_with(".otf"):
+		var font_file := FontFile.new()
+		if font_file.load_dynamic_font(path) == OK:
+			return font_file
+	push_error("Failed to load font: %s" % path)
 	return null
 
 

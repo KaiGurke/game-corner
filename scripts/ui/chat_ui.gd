@@ -124,12 +124,22 @@ func _ready() -> void:
 
 
 func _load_font(path: String) -> Font:
+	## Export-safe: ResourceLoader / FontManager first (PCK). load_dynamic_font(res://) fails in .exe.
+	var fm = get_node_or_null("/root/FontManager")
+	if fm and fm.has_method("get_regular"):
+		var f: Font = fm.get_regular()
+		if f:
+			return f
+	if ResourceLoader.exists(path):
+		var res = ResourceLoader.load(path)
+		if res is Font:
+			return res as Font
 	var path_lower := path.to_lower()
-	if not (path_lower.ends_with(".ttf") or path_lower.ends_with(".otf")):
-		return null
-	var font_file := FontFile.new()
-	font_file.load_dynamic_font(path)
-	return font_file
+	if path_lower.ends_with(".ttf") or path_lower.ends_with(".otf"):
+		var font_file := FontFile.new()
+		if font_file.load_dynamic_font(path) == OK:
+			return font_file
+	return null
 
 
 func _setup_emoji_button() -> void:

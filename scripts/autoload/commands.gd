@@ -35,6 +35,8 @@ func _ready() -> void:
 	LimboConsole.register_command(cmd_tphere, "tphere", "Cheats+Host: tphere <player_name>")
 	LimboConsole.register_command(cmd_thirdperson, "thirdperson", "Toggle third-person camera (also F4)")
 	LimboConsole.register_command(cmd_thirdperson, "tpview", "Alias: toggle third-person camera")
+	LimboConsole.register_command(cmd_enemy_highlight, "enemy_highlight", "Toggle outline on your own model (shader test)")
+	LimboConsole.register_command(cmd_enemy_highlight, "highlight_self", "Alias: outline self-test")
 	LimboConsole.add_argument_autocomplete_source("map", 1, _map_autocomplete)
 	LimboConsole.add_argument_autocomplete_source("kick", 1, _kick_autocomplete)
 	LimboConsole.add_argument_autocomplete_source("set_health", 2, _player_autocomplete)
@@ -100,8 +102,10 @@ func cmd_maplist() -> void:
 		LimboConsole.info("  %s%s" % [m, marker])
 
 
-func cmd_kick(player_name: String) -> void:
-	if player_name.strip_edges().is_empty():
+func cmd_kick(a1: String = "", a2: String = "", a3: String = "", a4: String = "") -> void:
+	var parts := _parts_from_args([a1, a2, a3, a4])
+	var player_name := " ".join(parts).strip_edges()
+	if player_name.is_empty():
 		LimboConsole.warn("Usage: kick <player_name>")
 		return
 	if NetworkManager == null or not NetworkManager.is_online():
@@ -112,13 +116,9 @@ func cmd_kick(player_name: String) -> void:
 		return
 	var err: Error = NetworkManager.kick_player_by_name(player_name)
 	if err == OK:
-		LimboConsole.info("Kicked '%s'." % player_name.strip_edges())
-	elif err == ERR_DOES_NOT_EXIST:
-		LimboConsole.error("No player named '%s'." % player_name.strip_edges())
-	elif err == ERR_UNAUTHORIZED:
-		LimboConsole.error("Cannot kick the host.")
+		LimboConsole.info("Kicked '%s'." % player_name)
 	else:
-		LimboConsole.error("Kick failed (error %s)." % err)
+		LimboConsole.error("No player named '%s'." % player_name)
 
 
 func _kick_autocomplete() -> Array:
@@ -154,18 +154,52 @@ func _require_host_cheats() -> bool:
 
 
 func _resolve_target_peer(player_name: String) -> int:
-	# Empty name → self
-	if player_name.strip_edges().is_empty():
-		if multiplayer.multiplayer_peer:
-			return multiplayer.get_unique_id()
-		return 1
+	## Exact / case-insensitive name match (supports spaces in the full string).
 	if NetworkManager == null:
 		return -1
 	var target := player_name.strip_edges().to_lower()
-	for p in NetworkManager.get_players_list():
-		if str(p.get("name", "")).strip_edges().to_lower() == target:
-			return int(p.get("id", -1))
+	if target.is_empty():
+		return -1
+	for peer_id in NetworkManager.lobby_players.keys():
+		var info = NetworkManager.lobby_players[peer_id]
+		var uname := str(info.get("username", "")).strip_edges().to_lower()
+		if uname == target:
+			return int(peer_id)
 	return -1
+
+
+func _online_usernames() -> Array:
+	var out: Array = []
+	if NetworkManager == null:
+		return out
+	for peer_id in NetworkManager.lobby_players.keys():
+		var info = NetworkManager.lobby_players[peer_id]
+		out.append({"peer": int(peer_id), "name": str(info.get("username", "")).strip_edges()})
+	return out
+
+
+func _match_player_tokens(parts: PackedStringArray, start: int = 0) -> Dictionary:
+	## Greedy longest-name match for usernames that contain spaces.
+	## Returns { "peer": int, "next": int } or { "peer": -1, "next": start }.
+	var players: Array = _online_usernames()
+	if parts.is_empty() or start >= parts.size():
+		return {"peer": -1, "next": start}
+	for length in range(parts.size() - start, 0, -1):
+		var candidate := " ".join(parts.slice(start, start + length)).strip_edges().to_lower()
+		for pinfo in players:
+			if str(pinfo["name"]).to_lower() == candidate:
+				return {"peer": int(pinfo["peer"]), "next": start + length, "name": str(pinfo["name"])}
+	return {"peer": -1, "next": start}
+
+
+func _parts_from_args(args: Array) -> PackedStringArray:
+	var parts: PackedStringArray = []
+	for a in args:
+		var s := str(a).strip_edges()
+		if not s.is_empty():
+			# Allow quoted segments to pass through as one token already split by console
+			parts.append(s)
+	return parts
 
 
 func cmd_set_health(value: float, player_name: String = "") -> void:
@@ -201,10 +235,11 @@ func cmd_add_dmg(value: float, player_name: String = "") -> void:
 	LimboConsole.info("Damaged peer %d for %d" % [peer, int(value)])
 
 
-func cmd_kill(player_name: String = "") -> void:
+func cmd_kill(a1: String = "", a2: String = "", a3: String = "", a4: String = "") -> void:
 	# No cheats gate. Plain "kill" = suicide for anyone.
-	# "kill <player_name>" is host-only (kill another player).
-	var target_name := player_name.strip_edges()
+	# "kill <player_name>" is host-only (kill another player). Names may contain spaces.
+	var parts := _parts_from_args([a1, a2, a3, a4])
+	var target_name := " ".join(parts).strip_edges()
 	if target_name.is_empty():
 		var self_id := multiplayer.get_unique_id() if multiplayer.multiplayer_peer else 1
 		if NetworkManager:
@@ -230,55 +265,52 @@ func cmd_kill(player_name: String = "") -> void:
 	LimboConsole.info("Killed '%s' (peer %d)" % [target_name, peer])
 
 
-func cmd_tp(player_a: String = "", player_b: String = "") -> void:
+func cmd_tp(a1: String = "", a2: String = "", a3: String = "", a4: String = "", a5: String = "", a6: String = "") -> void:
 	if not _require_host_cheats():
 		return
-	var a := player_a.strip_edges()
-	var b := player_b.strip_edges()
-	if a.is_empty():
-		LimboConsole.warn("Usage: tp <player> | tp <from_player> <to_player>")
+	var parts := _parts_from_args([a1, a2, a3, a4, a5, a6])
+	if parts.is_empty():
+		LimboConsole.warn("Usage: tp <player> | tp <from_player> <to_player>  (names may contain spaces)")
 		return
-	if b.is_empty():
-		# Teleport self → player_a
-		var target := _resolve_target_peer(a)
-		if target < 0:
-			LimboConsole.error("Player not found: %s" % a)
-			return
+	var first := _match_player_tokens(parts, 0)
+	if int(first["peer"]) < 0:
+		LimboConsole.error("Player not found: %s" % " ".join(parts))
+		return
+	var next_i: int = int(first["next"])
+	if next_i >= parts.size():
+		# Teleport self → first player
 		var self_id := multiplayer.get_unique_id() if multiplayer.multiplayer_peer else 1
-		if not NetworkManager.dev_teleport_to_player(self_id, target):
+		if not NetworkManager.dev_teleport_to_player(self_id, int(first["peer"])):
 			LimboConsole.error("Teleport failed")
 			return
-		LimboConsole.info("Teleported you to %s" % a)
-	else:
-		var from_id := _resolve_target_peer(a)
-		var to_id := _resolve_target_peer(b)
-		if from_id < 0:
-			LimboConsole.error("Player not found: %s" % a)
-			return
-		if to_id < 0:
-			LimboConsole.error("Player not found: %s" % b)
-			return
-		if not NetworkManager.dev_teleport_to_player(from_id, to_id):
-			LimboConsole.error("Teleport failed")
-			return
-		LimboConsole.info("Teleported %s to %s" % [a, b])
-
-
-func cmd_tphere(player_name: String = "") -> void:
-	if not _require_host_cheats():
+		LimboConsole.info("Teleported you to %s" % str(first.get("name", "")))
 		return
-	if player_name.strip_edges().is_empty():
-		LimboConsole.warn("Usage: tphere <player_name>")
+	var second := _match_player_tokens(parts, next_i)
+	if int(second["peer"]) < 0:
+		LimboConsole.error("Player not found: %s" % " ".join(parts.slice(next_i)))
 		return
-	var target := _resolve_target_peer(player_name)
-	if target < 0:
-		LimboConsole.error("Player not found: %s" % player_name)
-		return
-	var self_id := multiplayer.get_unique_id() if multiplayer.multiplayer_peer else 1
-	if not NetworkManager.dev_teleport_to_player(target, self_id):
+	if not NetworkManager.dev_teleport_to_player(int(first["peer"]), int(second["peer"])):
 		LimboConsole.error("Teleport failed")
 		return
-	LimboConsole.info("Teleported %s to you" % player_name.strip_edges())
+	LimboConsole.info("Teleported %s to %s" % [str(first.get("name", "")), str(second.get("name", ""))])
+
+
+func cmd_tphere(a1: String = "", a2: String = "", a3: String = "", a4: String = "") -> void:
+	if not _require_host_cheats():
+		return
+	var parts := _parts_from_args([a1, a2, a3, a4])
+	if parts.is_empty():
+		LimboConsole.warn("Usage: tphere <player_name>")
+		return
+	var matched := _match_player_tokens(parts, 0)
+	if int(matched["peer"]) < 0:
+		LimboConsole.error("Player not found: %s" % " ".join(parts))
+		return
+	var self_id := multiplayer.get_unique_id() if multiplayer.multiplayer_peer else 1
+	if not NetworkManager.dev_teleport_to_player(int(matched["peer"]), self_id):
+		LimboConsole.error("Teleport failed")
+		return
+	LimboConsole.info("Teleported %s to you" % str(matched.get("name", "")))
 
 
 func cmd_thirdperson() -> void:
@@ -617,3 +649,16 @@ func _load_binds() -> void:
 			var event := InputEventKey.new()
 			event.physical_keycode = keycode
 			InputMap.action_add_event(action, event)
+
+
+func cmd_enemy_highlight() -> void:
+	var eh = get_node_or_null("/root/EnemyHighlight")
+	if eh == null or not eh.has_method("toggle_self_test"):
+		LimboConsole.error("EnemyHighlight not available")
+		return
+	var on: bool = eh.toggle_self_test()
+	# Force intensity path even if setting is off
+	if on and eh.has_method("configure"):
+		# keep current color; ensure process runs
+		pass
+	LimboConsole.info("Self outline test: %s (thirdperson recommended)" % ("ON" if on else "OFF"))

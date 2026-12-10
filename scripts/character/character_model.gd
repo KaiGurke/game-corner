@@ -28,6 +28,7 @@ var _ragdoll_root: Node3D = null
 var _ragdoll_bodies: Dictionary = {} # bone_name -> RigidBody3D
 var _ragdoll_joints: Array = []
 var _height_fit_scale: float = 1.0
+var _look_pitch_rad: float = 0.0
 
 ## Bones included in the ragdoll (Mixamo names after prefix strip).
 const RAGDOLL_BONES := [
@@ -37,11 +38,6 @@ const RAGDOLL_BONES := [
 	"LeftUpLeg", "LeftLeg", "LeftFoot",
 	"RightUpLeg", "RightLeg", "RightFoot",
 ]
-
-
-func _ready() -> void:
-	if model_id.is_empty():
-		set_model(default_model_id)
 
 
 func set_model(id: String) -> void:
@@ -80,13 +76,61 @@ func get_skeleton() -> Skeleton3D:
 	return _skeleton
 
 
+func apply_look_pitch(pitch_rad: float) -> void:
+	## Store pitch; applied in _process after AnimationPlayer so it is not overwritten.
+	_look_pitch_rad = clampf(pitch_rad, deg_to_rad(-70.0), deg_to_rad(70.0))
+
+
+func _ready() -> void:
+	# After AnimationPlayer (default priority 0) so look pitch sticks in 3rd person.
+	process_priority = 128
+	if model_id.is_empty():
+		set_model(default_model_id)
+
+
+func _process(_delta: float) -> void:
+	if not _ragdoll_active:
+		_apply_look_pitch_bones()
+
+
+func _apply_look_pitch_bones() -> void:
+	if _skeleton == null or not is_instance_valid(_skeleton):
+		return
+	if _ragdoll_active:
+		return
+	var p := _look_pitch_rad
+	# Neck takes a share so the head is not only rotating at the top of the spine.
+	var neck_p := p * 0.35
+	var head_p := p * 0.65
+	_set_bone_pitch("Neck", neck_p)
+	_set_bone_pitch("mixamorig_Neck", neck_p)
+	_set_bone_pitch("Head", head_p)
+	_set_bone_pitch("mixamorig_Head", head_p)
+
+
+func _set_bone_pitch(bone_name: String, pitch_rad: float) -> void:
+	var bone_idx := _skeleton.find_bone(bone_name)
+	if bone_idx < 0:
+		return
+	# Absolute local pitch — avoids compounding when the anim track does not rewrite the bone.
+	_skeleton.set_bone_pose_rotation(bone_idx, Quaternion(Vector3.RIGHT, pitch_rad))
+
+
 func get_current_animation() -> String:
 	return _current_anim
+
+
+func ensure_animation_player_active() -> void:
+	if _anim_player == null:
+		return
+	_anim_player.active = true
+	_anim_player.process_mode = Node.PROCESS_MODE_INHERIT
 
 
 func play_animation(anim_name: String, custom_blend: float = 0.2, custom_speed: float = 1.0) -> void:
 	if not enable_animations or _anim_player == null or anim_name.is_empty():
 		return
+	_anim_player.active = true
 	var resolved := _resolve_anim_name(anim_name)
 	if resolved.is_empty():
 		return
@@ -95,6 +139,22 @@ func play_animation(anim_name: String, custom_blend: float = 0.2, custom_speed: 
 		return
 	_anim_player.speed_scale = custom_speed
 	_anim_player.play(resolved, custom_blend)
+	_current_anim = resolved
+
+
+func force_play_animation(anim_name: String, custom_blend: float = 0.15, custom_speed: float = 1.0) -> void:
+	## Network remotes: always (re)start the clip even if the name matches.
+	if not enable_animations or _anim_player == null or anim_name.is_empty():
+		return
+	_anim_player.active = true
+	var resolved := _resolve_anim_name(anim_name)
+	if resolved.is_empty():
+		return
+	_anim_player.speed_scale = custom_speed
+	if _current_anim != resolved or not _anim_player.is_playing():
+		_anim_player.play(resolved, custom_blend)
+	else:
+		_anim_player.speed_scale = custom_speed
 	_current_anim = resolved
 
 
