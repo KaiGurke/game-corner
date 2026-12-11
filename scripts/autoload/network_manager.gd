@@ -45,6 +45,11 @@ var _world_sync_timer: float = 0.0
 
 func _ready() -> void:
 	_load_or_create_username()
+	_try_apply_steam_username()
+	var sm := get_node_or_null("/root/SteamManager")
+	if sm != null:
+		if sm.has_signal("steam_ready") and not sm.steam_ready.is_connected(_on_steam_ready):
+			sm.steam_ready.connect(_on_steam_ready)
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
@@ -61,7 +66,36 @@ func _load_or_create_username() -> void:
 		_save_username()
 
 
+func _try_apply_steam_username() -> void:
+	var sm := get_node_or_null("/root/SteamManager")
+	if sm == null:
+		return
+	if not bool(sm.get("is_available")):
+		return
+	var steam_name := str(sm.get_display_name()) if sm.has_method("get_display_name") else ""
+	if steam_name.strip_edges().is_empty():
+		return
+	# Steam persona name wins when Steam is available (Phase 1).
+	username = steam_name
+	_save_username()
+
+
+func _on_steam_ready(_steam_id: int, steam_name: String) -> void:
+	if steam_name.strip_edges().is_empty():
+		return
+	username = steam_name
+	_save_username()
+
+
 func set_username(new_name: String) -> void:
+	# When Steam is active, display name is locked to persona name.
+	var sm := get_node_or_null("/root/SteamManager")
+	if sm != null and bool(sm.get("is_available")):
+		var steam_name := str(sm.get_display_name()) if sm.has_method("get_display_name") else ""
+		if not steam_name.strip_edges().is_empty():
+			username = steam_name
+			_save_username()
+			return
 	var cleaned := new_name.strip_edges()
 	if cleaned.is_empty():
 		return
