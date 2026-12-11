@@ -1,7 +1,7 @@
 [gd_resource type="ShaderMaterial" format=3 uid="uid://dqrauo23hx24s"]
 
-[ext_resource type="Shader" uid="uid://delqfwi4jlrn4" path="res://addons/prototype-texture/PROTOTYPE.gdshader" id="1_7t3b4"]
-[ext_resource type="Texture2D" uid="uid://hevrfbtetwg2" path="res://addons/prototype-texture/PROTOTYPE.png" id="2_lu1gq"]
+[ext_resource type="Shader" uid="uid://delqfwi4jlrn4" path="res://assets/textures/prototype-textures/PROTOTYPE.gdshader" id="1_7t3b4"]
+[ext_resource type="Texture2D" uid="uid://hevrfbtetwg2" path="res://assets/textures/prototype-textures/PROTOTYPE.png" id="2_lu1gq"]
 
 [resource]
 render_priority = 0

@@ -1,7 +1,7 @@
 [gd_resource type="Resource" script_class="FuncGodotFGDSolidClass" format=3 uid="uid://daybxhwamr4vg"]
 
 [ext_resource type="Script" uid="uid://5cow84q03m6a" path="res://addons/func_godot/src/fgd/func_godot_fgd_solid_class.gd" id="1_solid"]
-[ext_resource type="Script" uid="uid://bijbv7gssp4xt" path="res://addons/scripts/map_utils/worldspawn_area.gd" id="2_script"]
+[ext_resource type="Script" uid="uid://bijbv7gssp4xt" path="res://scripts/map_utils/worldspawn_area.gd" id="2_script"]
 
 [resource]
 script = ExtResource("1_solid")

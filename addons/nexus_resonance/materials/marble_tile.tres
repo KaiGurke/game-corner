@@ -1,4 +1,4 @@
-[gd_resource type="ResonanceMaterial" format=3]
+[gd_resource type="ResonanceMaterial" format=3 uid="uid://bbmctg1a52u1c"]
 
 [resource]
 absorption_low = 0.01

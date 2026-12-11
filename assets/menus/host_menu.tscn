@@ -208,7 +208,7 @@ theme_override_styles/selected_focus = SubResource("StyleBoxEmpty_list_sel")
 theme_override_styles/cursor_unfocused = SubResource("StyleBoxEmpty_list_sel")
 theme_override_styles/cursor = SubResource("StyleBoxEmpty_list_sel")
 
-[node name="KickButton" type="Button" parent="RightPanel"]
+[node name="KickButton" type="Button" parent="RightPanel" unique_id=1419375804]
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_colors/font_hover_color = Color(1, 0.45, 0.45, 1)

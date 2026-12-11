@@ -1,7 +1,7 @@
 [gd_scene format=3 uid="uid://bsabsfoudva7d"]
 
 [ext_resource type="PackedScene" uid="uid://di6jgko7ni684" path="res://game/map_manager.tscn" id="1_oa506"]
-[ext_resource type="PackedScene" path="res://assets/menus/loading_screen.tscn" id="2_loading"]
+[ext_resource type="PackedScene" uid="uid://b2hws80e2xa00" path="res://assets/menus/loading_screen.tscn" id="2_loading"]
 
 [node name="Main" type="Node" unique_id=588358738]
 

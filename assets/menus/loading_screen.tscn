@@ -1,12 +1,12 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene format=3 uid="uid://b2hws80e2xa00"]
 
-[ext_resource type="Script" path="res://scripts/loading_screen.gd" id="1_loading"]
+[ext_resource type="Script" uid="uid://d3bq7popauxpw" path="res://scripts/loading_screen.gd" id="1_loading"]
 
-[node name="LoadingScreen" type="CanvasLayer"]
+[node name="LoadingScreen" type="CanvasLayer" unique_id=1555409338]
 layer = 100
 script = ExtResource("1_loading")
 
-[node name="Root" type="Control" parent="."]
+[node name="Root" type="Control" parent="." unique_id=1769383454]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -15,7 +15,7 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="Dim" type="ColorRect" parent="Root"]
+[node name="Dim" type="ColorRect" parent="Root" unique_id=2053630275]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -25,7 +25,7 @@ grow_vertical = 2
 mouse_filter = 2
 color = Color(0.05, 0.05, 0.06, 0.92)
 
-[node name="Center" type="CenterContainer" parent="Root"]
+[node name="Center" type="CenterContainer" parent="Root" unique_id=1086254035]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -34,31 +34,29 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="Panel" type="PanelContainer" parent="Root/Center"]
+[node name="Panel" type="PanelContainer" parent="Root/Center" unique_id=1223050612]
 custom_minimum_size = Vector2(420, 160)
 layout_mode = 2
 mouse_filter = 2
 
-[node name="VBox" type="VBoxContainer" parent="Root/Center/Panel"]
+[node name="VBox" type="VBoxContainer" parent="Root/Center/Panel" unique_id=97061676]
 layout_mode = 2
 theme_override_constants/separation = 12
 alignment = 1
 
-[node name="Title" type="Label" parent="Root/Center/Panel/VBox"]
+[node name="Title" type="Label" parent="Root/Center/Panel/VBox" unique_id=1833688869]
 layout_mode = 2
 theme_override_font_sizes/font_size = 28
 text = "Loading"
 horizontal_alignment = 1
 
-[node name="Status" type="Label" parent="Root/Center/Panel/VBox"]
+[node name="Status" type="Label" parent="Root/Center/Panel/VBox" unique_id=1665146420]
 layout_mode = 2
 theme_override_font_sizes/font_size = 16
 text = "Please wait..."
 horizontal_alignment = 1
 
-[node name="ProgressBar" type="ProgressBar" parent="Root/Center/Panel/VBox"]
+[node name="ProgressBar" type="ProgressBar" parent="Root/Center/Panel/VBox" unique_id=1079440379]
 custom_minimum_size = Vector2(0, 18)
 layout_mode = 2
-max_value = 100.0
-value = 0.0
 show_percentage = false
